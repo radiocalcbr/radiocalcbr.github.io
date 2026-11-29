@@ -78,9 +78,53 @@ function salvarGeradores(sincronizadoComNuvem = false) {
         }
 
         localStorage.setItem('radiocalc_geradores_historico', JSON.stringify(registrosLocais));
+        return true;
     } catch (e) {
         console.error('Erro ao salvar geradores:', e);
+        return false;
     }
+}
+
+function aplicarCustoTransporteRetroativoGeradores(valorTransporte, aplicarATodos) {
+    const custoTransporte = Math.max(0, Number(valorTransporte) || 0);
+    const registrosAtualizados = [];
+    const valoresAnteriores = [];
+
+    registrosGerador.forEach(registro => {
+        if (!registro || typeof registro !== 'object') return;
+
+        const semTransporte = registro.custoTransporte === null
+            || registro.custoTransporte === undefined
+            || Number(registro.custoTransporte) === 0;
+        if (!aplicarATodos && !semTransporte) return;
+
+        valoresAnteriores.push({
+            registro,
+            tinhaCustoTransporte: Object.hasOwn(registro, 'custoTransporte'),
+            custoTransporteAnterior: registro.custoTransporte
+        });
+        registro.custoTransporte = custoTransporte;
+        registrosAtualizados.push(registro);
+    });
+
+    if (registrosAtualizados.length === 0) return registrosAtualizados;
+
+    if (!salvarGeradores()) {
+        valoresAnteriores.forEach(({ registro, tinhaCustoTransporte, custoTransporteAnterior }) => {
+            if (tinhaCustoTransporte) {
+                registro.custoTransporte = custoTransporteAnterior;
+            } else {
+                delete registro.custoTransporte;
+            }
+        });
+        throw new Error('Não foi possível salvar os custos de transporte no armazenamento local.');
+    }
+
+    if (typeof invalidarCacheGeradores === 'function') invalidarCacheGeradores();
+    atualizarTabelaGeradorHistorico();
+    atualizarHistoricoGeradorComPaginacao();
+    atualizarContadoresGerador();
+    return registrosAtualizados;
 }
 
 // ============================================================
@@ -1430,6 +1474,7 @@ function invalidarCacheGeradores() {
 window.abrirModalGerador = abrirModalGerador;
 window.fecharModalGerador = fecharModalGerador;
 window.registrarGerador = registrarGerador;
+window.aplicarCustoTransporteRetroativoGeradores = aplicarCustoTransporteRetroativoGeradores;
 window.editarGerador = editarGerador;
 window.atualizarGerador = atualizarGerador;
 window.atualizarGeradorNaNuvem = atualizarGeradorNaNuvem;

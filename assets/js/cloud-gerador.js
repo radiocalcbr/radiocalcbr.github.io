@@ -113,6 +113,151 @@ function persistirGeradoresConsolidados(registros) {
     }
 }
 
+async function obterGeradoresParaTransporteRetroativo(registrosLocais = []) {
+    const userData = await obterDadosUsuario();
+    if (!userData?.organizacao) return null;
+
+    try {
+        if (typeof firebase === 'undefined' || !firebase.firestore) {
+            throw new Error('Firestore não está disponível');
+        }
+
+        const geradoresRef = firebase.firestore()
+            .collection('organizacoes')
+            .doc(userData.organizacao)
+            .collection('geradores');
+        const snapshot = await geradoresRef.get();
+        const registrosPorChave = new Map();
+
+        snapshot.forEach(documento => {
+            const registros = documento.data().registros;
+            if (!Array.isArray(registros)) return;
+            registros.forEach(registro => {
+                if (registro && typeof registro === 'object') {
+                    registrosPorChave.set(obterChaveRegistroGerador(registro), registro);
+                }
+            });
+        });
+        registrosLocais.forEach(registro => {
+            if (registro && typeof registro === 'object') {
+                registrosPorChave.set(obterChaveRegistroGerador(registro), registro);
+            }
+        });
+
+        return Array.from(registrosPorChave.values());
+    } catch (error) {
+        console.error('❌ Erro ao carregar geradores para atualização retroativa:', error);
+        return null;
+    }
+}
+
+async function sincronizarTransporteGeradoresNaNuvem(registrosAtualizados) {
+    const userData = await obterDadosUsuario();
+    if (!userData?.organizacao) return null;
+
+    try {
+        if (typeof firebase === 'undefined' || !firebase.firestore) {
+            throw new Error('Firestore não está disponível');
+        }
+
+        const db = firebase.firestore();
+        const geradoresRef = db.collection('organizacoes')
+            .doc(userData.organizacao)
+            .collection('geradores');
+        const snapshot = await geradoresRef.get();
+        const custosPorChave = new Map(registrosAtualizados.map(registro => [
+            obterChaveRegistroGerador(registro),
+            Math.max(0, Number(registro.custoTransporte) || 0)
+        ]));
+        const registrosNuvemPorChave = new Map();
+        const documentosAtualizados = [];
+
+        snapshot.forEach(documento => {
+            const dados = documento.data();
+            const registros = Array.isArray(dados.registros) ? dados.registros : [];
+            registros.forEach(registro => {
+                if (registro && typeof registro === 'object') {
+                    registrosNuvemPorChave.set(obterChaveRegistroGerador(registro), registro);
+                }
+            });
+
+            const novosRegistros = registros.map(registro => {
+                if (!registro || typeof registro !== 'object') return registro;
+                const chave = obterChaveRegistroGerador(registro);
+                if (!custosPorChave.has(chave)) return registro;
+                return {
+                    ...registro,
+                    custoTransporte: custosPorChave.get(chave)
+                };
+            });
+
+            if (documento.id !== 'todos_geradores'
+                && JSON.stringify(novosRegistros) !== JSON.stringify(registros)) {
+                documentosAtualizados.push({ ref: documento.ref, registros: novosRegistros });
+            }
+        });
+
+        const registroLocalPorChave = new Map(registrosAtualizados.map(registro => [
+            obterChaveRegistroGerador(registro),
+            {
+                ...registro,
+                custoTransporte: Math.max(0, Number(registro.custoTransporte) || 0)
+            }
+        ]));
+        registroLocalPorChave.forEach((registro, chave) => {
+            registrosNuvemPorChave.set(chave, registro);
+        });
+
+        const documentoPrincipalRef = geradoresRef.doc('todos_geradores');
+        await db.runTransaction(async transaction => {
+            const documentoPrincipal = await transaction.get(documentoPrincipalRef);
+            if (documentoPrincipal.exists && Array.isArray(documentoPrincipal.data().registros)) {
+                documentoPrincipal.data().registros.forEach(registro => {
+                    if (registro && typeof registro === 'object') {
+                        const chave = obterChaveRegistroGerador(registro);
+                        if (!registroLocalPorChave.has(chave)) {
+                            registrosNuvemPorChave.set(chave, registro);
+                        }
+                    }
+                });
+            }
+
+            registroLocalPorChave.forEach((registro, chave) => {
+                registrosNuvemPorChave.set(chave, registro);
+            });
+
+            const registrosConsolidados = Array.from(registrosNuvemPorChave.values());
+            transaction.set(documentoPrincipalRef, {
+                registros: registrosConsolidados,
+                organizacao: userData.organizacao,
+                ultimaAtualizacao: firebase.firestore.FieldValue.serverTimestamp(),
+                total: registrosConsolidados.length,
+                atualizadoPor: userData.uid,
+                atualizadoPorEmail: userData.email,
+                dataBackup: new Date().toISOString()
+            });
+        });
+
+        for (let inicio = 0; inicio < documentosAtualizados.length; inicio += 450) {
+            const lote = db.batch();
+            documentosAtualizados.slice(inicio, inicio + 450).forEach(({ ref, registros }) => {
+                lote.update(ref, {
+                    registros,
+                    total: registros.length,
+                    ultimaAtualizacao: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            });
+            await lote.commit();
+        }
+
+        invalidarCacheGeradoresNuvem();
+        return true;
+    } catch (error) {
+        console.error('❌ Erro ao sincronizar custos de transporte dos geradores:', error);
+        return false;
+    }
+}
+
 function invalidarCacheGeradoresNuvem() {
     if (typeof window.invalidarCacheGeradores === 'function') {
         window.invalidarCacheGeradores();
@@ -632,6 +777,8 @@ if (window._cloudGeradorJaCarregado) {
     // ============================================================
     
     window.salvarGeradoresNaNuvem = salvarGeradoresNaNuvem;
+    window.obterGeradoresParaTransporteRetroativo = obterGeradoresParaTransporteRetroativo;
+    window.sincronizarTransporteGeradoresNaNuvem = sincronizarTransporteGeradoresNaNuvem;
     window.carregarGeradoresDaNuvem = carregarGeradoresDaNuvem;
     window.carregarTodosGeradoresDaNuvem = carregarTodosGeradoresDaNuvem;
     window.removerGeradorDaNuvem = removerGeradorDaNuvem;

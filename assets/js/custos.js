@@ -702,6 +702,90 @@ function restaurarPrecosPadrao() {
     renderizarPrecoTransporteGerador(0);
 }
 
+async function aplicarTransporteRetroativo() {
+    const inputTransporte = document.getElementById('precoTransporteGerador');
+    const valorTransporte = Math.max(0, Number(inputTransporte?.value) || 0);
+    if (typeof carregarGeradoresSalvos === 'function') carregarGeradoresSalvos();
+    let registrosAtuais = typeof registrosGerador !== 'undefined' && Array.isArray(registrosGerador)
+        ? registrosGerador.filter(registro => registro && typeof registro === 'object')
+        : [];
+    if (typeof window.obterGeradoresParaTransporteRetroativo === 'function') {
+        const registrosNuvem = await window.obterGeradoresParaTransporteRetroativo(registrosAtuais);
+        if (Array.isArray(registrosNuvem)) {
+            registrosAtuais = registrosNuvem;
+            registrosGerador = registrosNuvem;
+        }
+    }
+    const registros = registrosAtuais;
+    const registrosSemTransporte = registros.filter(registro =>
+        registro.custoTransporte === null
+        || registro.custoTransporte === undefined
+        || Number(registro.custoTransporte) === 0
+    );
+
+    if (registros.length === 0) {
+        mostrarToastCustos('⚠️ Não há registros de geradores para atualizar.');
+        return;
+    }
+
+    const escolha = prompt(
+        `Valor de transporte atual: ${formatarMoeda(valorTransporte)}\n`
+        + `Registros existentes: ${registros.length}\n\n`
+        + `Digite 1 para aplicar a todos (${registros.length}) ou 2 para aplicar `
+        + `somente aos sem transporte (${registrosSemTransporte.length}).\n`
+        + 'Cancelar para não alterar nada.',
+        '2'
+    );
+    if (escolha === null) return;
+
+    const aplicarATodos = escolha.trim() === '1';
+    if (!aplicarATodos && escolha.trim() !== '2') {
+        alert('Opção inválida. Digite 1 ou 2.');
+        return;
+    }
+
+    const quantidadeAtualizada = aplicarATodos ? registros.length : registrosSemTransporte.length;
+    if (quantidadeAtualizada === 0) {
+        mostrarToastCustos('⚠️ Não há registros sem transporte para atualizar.');
+        return;
+    }
+
+    const escopo = aplicarATodos ? 'todos os registros existentes' : 'os registros sem transporte';
+    if (!confirm(
+        `Aplicar ${formatarMoeda(valorTransporte)} a ${quantidadeAtualizada} gerador(es) (${escopo})?`
+    )) return;
+
+    try {
+        const atualizados = aplicarCustoTransporteRetroativoGeradores(valorTransporte, aplicarATodos);
+        const sincronizado = typeof window.sincronizarTransporteGeradoresNaNuvem === 'function'
+            ? await window.sincronizarTransporteGeradoresNaNuvem(atualizados)
+            : null;
+
+        if (typeof calcularCustosPeriodo === 'function') {
+            await calcularCustosPeriodo();
+        }
+
+        const resultadoNuvem = sincronizado === true
+            ? ' localmente e na nuvem.'
+            : sincronizado === false
+                ? ' localmente, mas houve falha na sincronização com a nuvem.'
+                : ' localmente; sem sessão/organização para sincronizar com a nuvem.';
+        const mensagem = `✅ Transporte aplicado a ${atualizados.length} gerador(es)${resultadoNuvem}`;
+        if (sincronizado === false && typeof mostrarToast === 'function') {
+            mostrarToast(mensagem, 'aviso');
+        } else {
+            mostrarToastCustos(mensagem);
+        }
+    } catch (erro) {
+        console.error('❌ Erro ao aplicar transporte retroativo aos geradores:', erro);
+        if (typeof mostrarToast === 'function') {
+            mostrarToast('❌ Não foi possível atualizar o transporte dos geradores.', 'erro');
+        } else {
+            alert('❌ Não foi possível atualizar o transporte dos geradores.');
+        }
+    }
+}
+
 // ============================================
 // 📈 GRÁFICO, EXPORTAÇÃO E INICIALIZAÇÃO
 // ============================================
@@ -1962,6 +2046,7 @@ window.renderizarListaPrecosGeradores = renderizarListaPrecosGeradores;
 window.salvarTodosPrecos = salvarTodosPrecos;
 window.salvarTodosOsPrecos = salvarTodosPrecos;
 window.restaurarPrecosPadrao = restaurarPrecosPadrao;
+window.aplicarTransporteRetroativo = aplicarTransporteRetroativo;
 window.registrarAlteracaoPreco = registrarAlteracaoPreco;
 window.renderizarHistoricoAlteracoes = renderizarHistoricoAlteracoes;
 window.obterUsuarioAtual = obterUsuarioAtual;
