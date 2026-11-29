@@ -51,6 +51,7 @@ function carregarPrecosGeradores() {
         if (!precosGeradores || typeof precosGeradores !== 'object' || Array.isArray(precosGeradores)) {
             precosGeradores = {};
         }
+        let precisaSalvar = false;
         const precoLegado = precosGeradores.precoPorAtividade ?? precosGeradores.precoPadrao;
         if (precoLegado !== undefined) {
             ATIVIDADES_GERADORES.forEach(atividade => {
@@ -60,6 +61,14 @@ function carregarPrecosGeradores() {
             });
             delete precosGeradores.precoPorAtividade;
             delete precosGeradores.precoPadrao;
+            precisaSalvar = true;
+        }
+        const precoTransporte = obterValorPreco(precosGeradores.transporte);
+        if (precosGeradores.transporte !== precoTransporte) {
+            precosGeradores.transporte = precoTransporte;
+            precisaSalvar = true;
+        }
+        if (precisaSalvar) {
             salvarPrecosGeradoresStorage();
         }
     } catch (erro) {
@@ -125,7 +134,12 @@ async function carregarPrecosCustosNuvem() {
         if (configuracao.exists) {
             const dados = configuracao.data();
             if (dados.precosKits && typeof dados.precosKits === 'object') precosKits = dados.precosKits;
-            if (dados.precosGeradores && typeof dados.precosGeradores === 'object') precosGeradores = dados.precosGeradores;
+            if (dados.precosGeradores && typeof dados.precosGeradores === 'object') {
+                precosGeradores = {
+                    ...dados.precosGeradores,
+                    transporte: obterValorPreco(dados.precosGeradores.transporte)
+                };
+            }
             salvarPrecosKitsStorage();
             salvarPrecosGeradoresStorage();
         }
@@ -188,6 +202,14 @@ async function importarPrecosCustosNuvem() {
 }
 
 async function salvarPrecosCustosNuvemManual() {
+    const inputTransporte = document.getElementById('precoTransporteGerador');
+    precosGeradores = {
+        ...precosGeradores,
+        transporte: obterValorPreco(inputTransporte?.value ?? precosGeradores.transporte)
+    };
+    salvarPrecosGeradoresStorage();
+    renderizarPrecoTransporteGerador();
+
     const salvo = await salvarPrecosCustosNuvem();
     mostrarToastCustos(salvo
         ? '✅ Preços salvos na nuvem da organização!'
@@ -503,7 +525,7 @@ function renderizarCustosGeradores(resultado) {
 // ============================================
 
 function obterValorPreco(valor) {
-    const numero = parseFloat(valor);
+    const numero = Number(valor);
     return Number.isFinite(numero) && numero > 0 ? numero : 0;
 }
 
@@ -666,7 +688,6 @@ async function salvarTodosPrecos() {
 function restaurarPrecosPadrao() {
     if (!confirm('Deseja restaurar os preços padrão?')) return;
 
-    const precoTransporteAtual = precosGeradores.transporte;
     precosKits = {};
     precosGeradores = {};
     KITS_CUSTOS.forEach(kit => {
@@ -675,7 +696,7 @@ function restaurarPrecosPadrao() {
     ATIVIDADES_GERADORES.forEach(atividade => {
         precosGeradores[atividade] = PRECOS_PADRAO_CUSTOS.precoPorAtividade;
     });
-    precosGeradores.transporte = precoTransporteAtual;
+    precosGeradores.transporte = 0;
     renderizarListaPrecosKits();
     renderizarListaPrecosGeradores();
     renderizarPrecoTransporteGerador(0);
