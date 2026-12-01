@@ -6,11 +6,19 @@ let precosKits = {};
 let precosGeradores = {};
 let graficoCustosInstance = null;
 let ultimoResultadoCustosKits = { porKit: {}, porMes: {}, total: 0 };
-let ultimoResultadoCustosGeradores = { detalhes: [], porMes: {}, total: 0 };
+let ultimoResultadoCustosGeradores = {
+    detalhes: [],
+    porMes: {},
+    total: 0,
+    totalSemTransporte: 0,
+    totalParaMci: 0
+};
 const STORAGE_PRECOS_KITS = 'radiocalc_precos_kits';
 const STORAGE_PRECOS_GERADORES = 'radiocalc_precos_geradores';
 const STORAGE_HISTORICO_PRECOS = 'radiocalc_historico_alteracoes_precos';
+const STORAGE_INCLUIR_TRANSPORTE_MCI = 'radiocalc_incluir_transporte_mci';
 let historicoAlteracoesPrecos = [];
+let incluirTransporteNoMci = carregarPreferenciaTransporteMciLocal();
 
 const KITS_CUSTOS = ['MIBI', 'MDP', 'DMSA', 'DTPA', 'FITATO', 'PIRO', 'TRODAT'];
 const ATIVIDADES_GERADORES = [2000, 1500, 1250, 1000, 750, 500, 250];
@@ -24,6 +32,54 @@ const PRECOS_PADRAO_CUSTOS = {
     TRODAT: 850,
     precoPorAtividade: 3500
 };
+
+function carregarPreferenciaTransporteMciLocal() {
+    try {
+        return localStorage.getItem(STORAGE_INCLUIR_TRANSPORTE_MCI) === 'true';
+    } catch (erro) {
+        console.error('❌ Erro ao carregar a preferência de transporte por mCi:', erro);
+        return false;
+    }
+}
+
+function salvarPreferenciaTransporteMciLocal() {
+    try {
+        localStorage.setItem(STORAGE_INCLUIR_TRANSPORTE_MCI, String(incluirTransporteNoMci));
+        return true;
+    } catch (erro) {
+        console.error('❌ Erro ao salvar a preferência de transporte por mCi:', erro);
+        return false;
+    }
+}
+
+function atualizarBotaoTransporteMci() {
+    const botao = document.getElementById('toggleTransporteNoMci');
+    if (!botao) return;
+
+    botao.textContent = `🚚 Transporte no R$/mCi: ${incluirTransporteNoMci ? 'SIM' : 'NÃO'}`;
+    botao.setAttribute('aria-pressed', String(incluirTransporteNoMci));
+    botao.style.borderColor = incluirTransporteNoMci ? 'rgba(46,204,113,0.7)' : 'rgba(255,255,255,0.2)';
+    botao.style.background = incluirTransporteNoMci ? 'rgba(46,204,113,0.18)' : 'rgba(255,255,255,0.05)';
+    botao.style.color = incluirTransporteNoMci ? '#2ecc71' : '#b9c9bd';
+}
+
+async function alternarTransporteNoMci() {
+    incluirTransporteNoMci = !incluirTransporteNoMci;
+    atualizarBotaoTransporteMci();
+    const salvoLocalmente = salvarPreferenciaTransporteMciLocal();
+    const botao = document.getElementById('toggleTransporteNoMci');
+    if (botao) botao.disabled = true;
+
+    const [, salvoNaNuvem] = await Promise.all([
+        atualizarDashboardUnificado(),
+        salvarPrecosCustosNuvem()
+    ]);
+
+    if (botao) botao.disabled = false;
+    if (!salvoLocalmente || !salvoNaNuvem) {
+        mostrarToastCustos('⚠️ Preferência aplicada, mas não foi possível salvar em todos os locais.');
+    }
+}
 
 // ============================================
 // 💾 PERSISTÊNCIA DOS PREÇOS
@@ -140,6 +196,10 @@ async function carregarPrecosCustosNuvem() {
                     transporte: obterValorPreco(dados.precosGeradores.transporte)
                 };
             }
+            if (typeof dados.incluirTransporteNoMci === 'boolean') {
+                incluirTransporteNoMci = dados.incluirTransporteNoMci;
+                salvarPreferenciaTransporteMciLocal();
+            }
             salvarPrecosKitsStorage();
             salvarPrecosGeradoresStorage();
         }
@@ -153,6 +213,7 @@ async function carregarPrecosCustosNuvem() {
         renderizarListaPrecosGeradores();
         renderizarPrecoTransporteGerador();
         renderizarHistoricoAlteracoes();
+        atualizarBotaoTransporteMci();
         console.log('☁️ Preços de custos carregados da organização.');
         return true;
     } catch (erro) {
@@ -174,6 +235,7 @@ async function salvarPrecosCustosNuvem(alteracoes = []) {
         await configuracaoRef.set({
             precosKits,
             precosGeradores,
+            incluirTransporteNoMci,
             atualizadoEm: firebase.firestore.FieldValue.serverTimestamp(),
             atualizadoPor: contexto.usuario.email
         }, { merge: true });
@@ -308,7 +370,7 @@ function escaparHtmlCusto(valor) {
         .replaceAll("'", '&#039;');
 }
 
-function calcularCustoPorMci(dtIni, dtFim, totalGeradores = 0) {
+function calcularCustoPorMci(dtIni, dtFim, totalGeradores = 0, totalParaMci = totalGeradores) {
     const doses = Array.isArray(dosesAdministradas) && dosesAdministradas.length
         ? dosesAdministradas
         : JSON.parse(localStorage.getItem('radiocalc_doses_administradas') || '[]');
@@ -322,7 +384,8 @@ function calcularCustoPorMci(dtIni, dtFim, totalGeradores = 0) {
     const atividadeTotal = dosesPeriodo.reduce((soma, dose) => soma + (Number(dose.atividade) || 0), 0);
     const totalDoses = dosesPeriodo.length;
     const custoTotalGeradores = Number(totalGeradores) || 0;
-    const custoPorMci = atividadeTotal > 0 ? custoTotalGeradores / atividadeTotal : 0;
+    const custoTotalParaMci = Number(totalParaMci) || 0;
+    const custoPorMci = atividadeTotal > 0 ? custoTotalParaMci / atividadeTotal : 0;
     const custoPorPaciente = totalDoses > 0 ? custoTotalGeradores / totalDoses : 0;
 
     return {
@@ -330,7 +393,8 @@ function calcularCustoPorMci(dtIni, dtFim, totalGeradores = 0) {
         totalDoses,
         custoPorMci,
         custoPorPaciente,
-        custoTotalGeradores
+        custoTotalGeradores,
+        totalParaMci: custoTotalParaMci
     };
 }
 
@@ -416,6 +480,8 @@ async function calcularCustosGeradores(dtIni, dtFim) {
     const detalhes = [];
     const porMes = {};
     let total = 0;
+    let totalSemTransporte = 0;
+    let totalParaMci = 0;
 
     registros.forEach(registro => {
         console.log("Processando gerador:", registro);
@@ -457,13 +523,15 @@ async function calcularCustosGeradores(dtIni, dtFim) {
             custoTotal
         });
         total += custoTotal;
+        totalSemTransporte += preco;
+        totalParaMci += incluirTransporteNoMci ? custoTotal : preco;
 
         const mes = obterMesCusto(dataRecebimento);
         porMes[mes] = (porMes[mes] || 0) + custoTotal;
     });
 
     console.log(`💰 Custos de geradores no período: ${detalhes.length} registros, total ${formatarMoeda(total)}.`);
-    return { detalhes, porMes, total };
+    return { detalhes, porMes, total, totalSemTransporte, totalParaMci };
 }
 
 function renderizarCustosKits(resultado) {
@@ -1648,7 +1716,7 @@ async function atualizarDashboardUnificado() {
             const mes = dose.data.slice(0, 7);
             dosesPorMes[mes] = (dosesPorMes[mes] || 0) + 1;
         });
-        const precoPorMci = atividadeTotal > 0 ? custosGeradores.total / atividadeTotal : 0;
+        const precoPorMci = atividadeTotal > 0 ? custosGeradores.totalParaMci / atividadeTotal : 0;
         const historicoParaResumo = typeof historicoMovimentacoes !== 'undefined'
             ? historicoMovimentacoes
             : [];
@@ -1688,7 +1756,12 @@ async function atualizarDashboardUnificado() {
         const topRadio = radiofarmacos.slice(0, 5);
         renderizarGraficosDashboard({ custosKits, custosGeradores, dosesPorMes, topRadio, radiofarmacos });
         renderizarTabelaResumoDashboard(resumoCustos);
-        const indicadoresMci = calcularCustoPorMci(dtIni, dtFim, custosGeradores.total);
+        const indicadoresMci = calcularCustoPorMci(
+            dtIni,
+            dtFim,
+            custosGeradores.total,
+            custosGeradores.totalParaMci
+        );
         renderizarCustoPorMci(indicadoresMci);
         console.log('✅ Dashboard unificado atualizado:', { custosKits, custosGeradores, KPIs });
         return { kits: custosKits, geradores: custosGeradores, resumo: resumoCustos, KPIs };
@@ -1741,18 +1814,20 @@ function exportarCustosExcel() {
         const indicadores = calcularCustoPorMci(
             new Date(`${inicio}T00:00:00`).getTime(),
             new Date(`${fim}T23:59:59.999`).getTime(),
-            ultimoResultadoCustosGeradores.total
+            ultimoResultadoCustosGeradores.total,
+            ultimoResultadoCustosGeradores.totalParaMci
         );
 
         const dadosCustoPorMci = [
             ['Indicador', 'Valor'],
             ['Período', `${inicio || 'N/A'} até ${fim || 'N/A'}`],
             ['Total pago em Geradores, incluindo transporte (R$)', ultimoResultadoCustosGeradores.total],
+            ['Base de geradores usada no R$/mCi (R$)', indicadores.totalParaMci],
             ['Atividade Administrada (mCi)', indicadores.atividadeTotal],
             ['Total de Doses Registradas', indicadores.totalDoses],
             ['Custo Médio por mCi (R$/mCi)', indicadores.custoPorMci],
             ['Custo Médio por Paciente (R$)', indicadores.custoPorPaciente],
-            ['Observação', 'Numerador = custo da atividade dos geradores + transporte registrado por gerador.']
+            ['Observação', `Transporte ${incluirTransporteNoMci ? 'incluído' : 'não incluído'} no cálculo do R$/mCi.`]
         ];
 
         const pasta = XLSX.utils.book_new();
@@ -1904,6 +1979,8 @@ async function abrirModalCustos() {
 
         carregarPrecosKits();
         carregarPrecosGeradores();
+        await carregarPrecosCustosNuvem();
+        atualizarBotaoTransporteMci();
 
         const hoje = new Date();
         const dataInicio = new Date(hoje);
@@ -2026,6 +2103,7 @@ window.carregarPrecosCustosNuvem = carregarPrecosCustosNuvem;
 window.salvarPrecosCustosNuvem = salvarPrecosCustosNuvem;
 window.importarPrecosCustosNuvem = importarPrecosCustosNuvem;
 window.salvarPrecosCustosNuvemManual = salvarPrecosCustosNuvemManual;
+window.alternarTransporteNoMci = alternarTransporteNoMci;
 window.formatarMoeda = formatarMoeda;
 window.calcularCustosPeriodo = calcularCustosPeriodo;
 window.calcularCustoPorMci = calcularCustoPorMci;

@@ -2276,7 +2276,7 @@
                         <strong id="custoPorMci" style="display: block; font-size: 1.6rem; margin-top: 8px; color: #888;">R$ 0,00</strong>
                     </div>
                 </div>
-                <div style="margin-top: 12px; color: #a5c0b1; font-size: 0.76rem;">ℹ️ Este indicador usa apenas o custo dos geradores como numerador, pois é o principal insumo do serviço.</div>
+                <div style="margin-top: 12px; color: #a5c0b1; font-size: 0.76rem;">ℹ️ O transporte dos geradores no cálculo por mCi pode ser ativado ou desativado no Dashboard.</div>
             </div>
 
             <div class="custos-analysis-grid" style="display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr); gap: 20px; align-items: start;">
@@ -2388,6 +2388,7 @@
                 <button type="button" onclick="aplicarPeriodoDashboard(90)" style="padding: 7px 10px; border: 1px solid #40554a; border-radius: 6px; background: transparent; color: #b9c9bd; cursor: pointer;">90d</button>
                 <button type="button" onclick="aplicarPeriodoDashboard(180)" style="padding: 7px 10px; border: 1px solid #40554a; border-radius: 6px; background: transparent; color: #b9c9bd; cursor: pointer;">180d</button>
                 <button type="button" onclick="aplicarPeriodoDashboard(365)" style="padding: 7px 10px; border: 1px solid #40554a; border-radius: 6px; background: transparent; color: #b9c9bd; cursor: pointer;">1 ano</button>
+                <button type="button" id="toggleTransporteNoMci" onclick="alternarTransporteNoMci()" aria-pressed="false" style="padding: 9px 13px; border: 1px solid rgba(255,255,255,0.2); border-radius: 7px; background: rgba(255,255,255,0.05); color: #b9c9bd; cursor: pointer; font-weight: 700;">🚚 Transporte no R$/mCi: NÃO</button>
             </div>
             <div class="custos-kpi-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px;">
                 <div style="background: rgba(46,204,113,0.1); border-left: 4px solid #2ecc71; border-radius: 14px; padding: 16px;"><div style="color: #9ee5b4; font-size: 0.78rem;">💰 Custo Total</div><strong id="dashCustoTotal" style="display: block; color: #2ecc71; font-size: 1.4rem; margin-top: 6px;">R$ 0,00</strong></div>
